@@ -1,4 +1,10 @@
+from datetime import date
+from typing import Literal
+
 from fastapi import APIRouter, Depends, status, Query
+from pydantic import AwareDatetime, BaseModel
+
+from src.shared.enums.sale_enums import SaleStatus
 
 from src.modules.auth.auth_dependencies import get_current_user, get_optional_current_user
 from src.shared.database.dependencies import SessionDep
@@ -29,6 +35,45 @@ router = APIRouter(
 def get_sale_service(session: SessionDep) -> SaleService:
     sale_repository = SaleRepository(session)
     return SaleService(sale_repository)
+
+
+class SalePageResponse(BaseModel):
+    items: list[SaleResponse]
+    total: int
+    skip: int
+    limit: int
+
+
+@router.get("/history", response_model=SalePageResponse)
+def list_sales_history(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=15, ge=1, le=100),
+    sale_status: Literal[SaleStatus.PAID, SaleStatus.CANCELLED] | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    search: str | None = Query(default=None, max_length=250),
+    sale_service: SaleService = Depends(get_sale_service),
+):
+    return sale_service.list_page(
+        skip=skip, limit=limit, history=True, status=sale_status,
+        start_date=start_date, end_date=end_date, search=search,
+    )
+
+
+@router.get("/page", response_model=SalePageResponse)
+def list_sales_page(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=15, ge=1, le=100),
+    sale_status: SaleStatus | None = None,
+    warehouse_id: int | None = Query(default=None, gt=0),
+    recent_since: AwareDatetime | None = None,
+    search: str | None = Query(default=None, max_length=250),
+    sale_service: SaleService = Depends(get_sale_service),
+):
+    return sale_service.list_page(
+        skip=skip, limit=limit, status=sale_status, warehouse_id=warehouse_id,
+        recent_since=recent_since, search=search,
+    )
 
 
 @router.get(
