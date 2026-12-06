@@ -946,6 +946,11 @@ class SaleService:
     def list_sales(self, skip: int = 0, limit: int | None = None):
         return [self._attach_sale_audit(sale) for sale in self.repository.list(skip=skip, limit=limit)]
 
+    def list_page(self, **filters):
+        sales, total = self.repository.page(**filters)
+        return {"items": [self._attach_sale_audit(sale) for sale in sales], "total": total,
+                "skip": filters["skip"], "limit": filters["limit"]}
+
     def get_sale(self, sale_id: int):
         return self._attach_sale_audit(self._get_sale_or_404(sale_id))
 
