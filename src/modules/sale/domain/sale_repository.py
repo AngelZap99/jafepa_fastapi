@@ -2,18 +2,59 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from src.shared.models.sale.sale_model import Sale
 from src.shared.models.sale_line.sale_line_model import SaleLine
 from src.shared.models.inventory.inventory_model import Inventory
 from src.shared.models.client.client_model import Client
+from src.shared.enums.sale_enums import SaleStatus
 
 
 class SaleRepository:
     def __init__(self, db: Session):
         self.db = db
+
+    def page(
+        self, *, skip, limit, history=False, status=None, start_date=None,
+        end_date=None, search=None, warehouse_id=None, recent_since=None,
+    ):
+        filters = []
+        if history:
+            filters.append(Sale.status.in_([SaleStatus.PAID, SaleStatus.CANCELLED]))
+        if status:
+            filters.append(Sale.status == status)
+        if start_date:
+            filters.append(Sale.sale_date >= start_date)
+        if end_date:
+            filters.append(Sale.sale_date <= end_date)
+        if recent_since is not None:
+            filters.append(func.coalesce(Sale.paid_at, Sale.updated_at) >= recent_since)
+        if warehouse_id is not None:
+            primary_warehouse = (
+                select(Inventory.warehouse_id)
+                .join(SaleLine, SaleLine.inventory_id == Inventory.id)
+                .where(SaleLine.sale_id == Sale.id)
+                .order_by(SaleLine.id)
+                .limit(1)
+                .correlate(Sale)
+                .scalar_subquery()
+            )
+            filters.append(primary_warehouse == warehouse_id)
+        if search:
+            term = search.strip().lower()
+            escaped = term.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            pattern = f'%{escaped}%'
+            folio = 'V-' + cast(Sale.id, String)
+            filters.append(or_(Client.name.ilike(pattern, escape='\\'), folio.ilike(pattern, escape='\\')))
+
+        total = self.db.scalar(select(func.count()).select_from(Sale).join(Client).where(*filters))
+        query = (select(Sale).join(Client).where(*filters)
+                 .options(selectinload(Sale.lines).selectinload(SaleLine.inventory).selectinload(Inventory.product),
+                          selectinload(Sale.lines).selectinload(SaleLine.inventory).selectinload(Inventory.warehouse))
+                 .order_by(Sale.sale_date.desc(), Sale.id.desc()).offset(skip).limit(limit))
+        return self.db.execute(query).scalars().all(), total
 
     def list(
         self, skip: int = 0, limit: Optional[int] = None, include_inactive: bool = True
